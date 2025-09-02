@@ -3,6 +3,7 @@ use core::{fmt, str};
 cfg_if::cfg_if! {
     if #[cfg(feature = "std")] {
         use std::path::Path;
+        use std::path::PathBuf;
         use std::prelude::v1::*;
     }
 }
@@ -206,6 +207,11 @@ impl Symbol {
     /// * The raw bytes for the symbol name can be accessed.
     pub fn name(&self) -> Option<SymbolName<'_>> {
         self.inner.name()
+    }
+
+    /// Returns shared libray name
+    pub fn libname(&self) -> PathBuf {
+        self.inner.libname()
     }
 
     /// Returns the starting address of this function.

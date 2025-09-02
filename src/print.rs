@@ -154,11 +154,19 @@ impl BacktraceFrameFmt<'_, '_, '_> {
             // TODO: this isn't great that we don't end up printing anything
             // with non-utf8 filenames. Thankfully almost everything is utf8 so
             // this shouldn't be too bad.
-            symbol
-                .filename()
-                .and_then(|p| Some(BytesOrWideString::Bytes(p.to_str()?.as_bytes()))),
+            symbol.filename().and_then(|p| {
+                Some(BytesOrWideString::Bytes(
+                    p.file_name()?.to_str()?.as_bytes(),
+                ))
+            }),
             symbol.lineno(),
             symbol.colno(),
+            symbol.addr(),
+            symbol.libname().and_then(|p| {
+                Some(BytesOrWideString::Bytes(
+                    p.file_name()?.to_str()?.as_bytes(),
+                ))
+            }),
         )?;
         Ok(())
     }
@@ -172,6 +180,8 @@ impl BacktraceFrameFmt<'_, '_, '_> {
             symbol.filename_raw(),
             symbol.lineno(),
             symbol.colno(),
+            None,
+            None,
         )?;
         Ok(())
     }
@@ -188,7 +198,7 @@ impl BacktraceFrameFmt<'_, '_, '_> {
         filename: Option<BytesOrWideString<'_>>,
         lineno: Option<u32>,
     ) -> fmt::Result {
-        self.print_raw_with_column(frame_ip, symbol_name, filename, lineno, None)
+        self.print_raw_with_column(frame_ip, symbol_name, filename, lineno, None, None, None)
     }
 
     /// Adds a raw frame to the backtrace output, including column information.
@@ -203,6 +213,8 @@ impl BacktraceFrameFmt<'_, '_, '_> {
         filename: Option<BytesOrWideString<'_>>,
         lineno: Option<u32>,
         colno: Option<u32>,
+        symbol_addr: Option<*mut c_void>,
+        libname: Option<BytesOrWideString<'_>>,
     ) -> fmt::Result {
         // Fuchsia is unable to symbolize within a process so it has a special
         // format which can be used to symbolize later. Print that instead of
@@ -210,7 +222,15 @@ impl BacktraceFrameFmt<'_, '_, '_> {
         if cfg!(target_os = "fuchsia") {
             self.print_raw_fuchsia(frame_ip)?;
         } else {
-            self.print_raw_generic(frame_ip, symbol_name, filename, lineno, colno)?;
+            self.print_raw_generic(
+                frame_ip,
+                symbol_name,
+                filename,
+                lineno,
+                colno,
+                symbol_addr,
+                libname,
+            )?;
         }
         self.symbol_index += 1;
         Ok(())
@@ -224,6 +244,8 @@ impl BacktraceFrameFmt<'_, '_, '_> {
         filename: Option<BytesOrWideString<'_>>,
         lineno: Option<u32>,
         colno: Option<u32>,
+        symbol_addr: Option<*mut c_void>,
+        libname: Option<BytesOrWideString<'_>>,
     ) -> fmt::Result {
         // No need to print "null" frames, it basically just means that the
         // system backtrace was a bit eager to trace back super far.
@@ -249,6 +271,14 @@ impl BacktraceFrameFmt<'_, '_, '_> {
             write!(self.fmt.fmt, "{:4}: ", self.fmt.frame_index)?;
             if let PrintFmt::Full = self.fmt.format {
                 write!(self.fmt.fmt, "{:1$?} - ", frame_ip, HEX_WIDTH)?;
+                match (symbol_addr, libname) {
+                    (Some(addr), Some(libname)) => {
+                        write!(self.fmt.fmt, "(")?;
+                        (self.fmt.print_path)(self.fmt.fmt, libname)?;
+                        write!(self.fmt.fmt, " :{:1$?})", addr, HEX_WIDTH)?;
+                    }
+                    _ => write!(self.fmt.fmt, "(??:?)")?,
+                };
             }
         } else {
             write!(self.fmt.fmt, "      ")?;

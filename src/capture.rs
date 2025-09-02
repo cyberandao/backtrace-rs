@@ -101,6 +101,7 @@ impl Frame {
 #[cfg_attr(feature = "serialize-rustc", derive(RustcDecodable, RustcEncodable))]
 #[cfg_attr(feature = "serde", derive(Deserialize, Serialize))]
 pub struct BacktraceSymbol {
+    libname: Option<PathBuf>,
     name: Option<Vec<u8>>,
     addr: Option<usize>,
     filename: Option<PathBuf>,
@@ -226,6 +227,7 @@ impl Backtrace {
                         filename: symbol.filename().map(|m| m.to_owned()),
                         lineno: symbol.lineno(),
                         colno: symbol.colno(),
+                        libname: Some(symbol.libname()),
                     });
                 };
                 match frame.frame {
@@ -365,6 +367,11 @@ impl BacktraceSymbol {
     /// enabled, and the `std` feature is enabled by default.
     pub fn colno(&self) -> Option<u32> {
         self.colno
+    }
+
+    /// Same as `Symbol::libname`
+    pub fn libname(&self) -> Option<&Path> {
+        self.libname.as_ref().map(|p| &**p)
     }
 }
 

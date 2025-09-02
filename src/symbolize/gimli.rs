@@ -17,6 +17,7 @@ use libc::c_void;
 use mystd::ffi::OsString;
 use mystd::fs::File;
 use mystd::path::Path;
+use mystd::path::PathBuf;
 use mystd::prelude::v1::*;
 
 #[cfg(backtrace_in_libstd)]
@@ -310,7 +311,7 @@ impl Cache {
         f(MAPPINGS_CACHE.get_or_insert_with(|| Cache::new()))
     }
 
-    fn avma_to_svma(&self, addr: *const u8) -> Option<(usize, *const u8)> {
+    fn avma_to_svma(&self, addr: *const u8) -> Option<(PathBuf, usize, *const u8)> {
         self.libraries
             .iter()
             .enumerate()
@@ -339,7 +340,7 @@ impl Cache {
                 // Now that we know `lib` contains `addr`, we can offset with
                 // the bias to find the stated virtual memory address.
                 let svma = (addr as usize).wrapping_sub(lib.bias);
-                Some((i, svma as *const u8))
+                Some((PathBuf::from(&lib.name), i, svma as *const u8))
             })
             .next()
     }
@@ -393,7 +394,7 @@ pub unsafe fn resolve(what: ResolveWhat<'_>, cb: &mut dyn FnMut(&super::Symbol))
     };
 
     Cache::with_global(|cache| {
-        let (lib, addr) = match cache.avma_to_svma(addr as *const u8) {
+        let (libname, lib, addr) = match cache.avma_to_svma(addr as *const u8) {
             Some(pair) => pair,
             None => return,
         };
@@ -416,6 +417,7 @@ pub unsafe fn resolve(what: ResolveWhat<'_>, cb: &mut dyn FnMut(&super::Symbol))
                     addr: addr as *mut c_void,
                     location: frame.location,
                     name,
+                    libname: libname.clone(),
                 });
             }
         }
@@ -428,6 +430,7 @@ pub unsafe fn resolve(what: ResolveWhat<'_>, cb: &mut dyn FnMut(&super::Symbol))
                             addr: addr as *mut c_void,
                             location: frame.location,
                             name: frame.function.map(|f| f.name.slice()),
+                            libname: libname.clone(),
                         });
                     }
                 }
@@ -435,11 +438,22 @@ pub unsafe fn resolve(what: ResolveWhat<'_>, cb: &mut dyn FnMut(&super::Symbol))
         }
         if !any_frames {
             if let Some(name) = cx.object.search_symtab(addr as u64) {
+                any_frames = true;
                 call(Symbol::Symtab {
                     addr: addr as *mut c_void,
                     name,
+                    libname: libname.clone(),
                 });
             }
+        }
+
+        if !any_frames {
+            call(Symbol::Frame {
+                addr: addr as *mut c_void,
+                location: None,
+                name: None,
+                libname: libname.clone(),
+            });
         }
     });
 }
@@ -451,10 +465,15 @@ pub enum Symbol<'a> {
         addr: *mut c_void,
         location: Option<addr2line::Location<'a>>,
         name: Option<&'a [u8]>,
+        libname: PathBuf,
     },
     /// Couldn't find debug information, but we found it in the symbol table of
     /// the elf executable.
-    Symtab { addr: *mut c_void, name: &'a [u8] },
+    Symtab {
+        addr: *mut c_void,
+        name: &'a [u8],
+        libname: PathBuf,
+    },
 }
 
 impl Symbol<'_> {
@@ -465,6 +484,13 @@ impl Symbol<'_> {
                 Some(SymbolName::new(name))
             }
             Symbol::Symtab { name, .. } => Some(SymbolName::new(name)),
+        }
+    }
+
+    pub fn libname(&self) -> PathBuf {
+        match self {
+            Symbol::Frame { libname, .. } => libname.clone(),
+            Symbol::Symtab { libname, .. } => libname.clone(),
         }
     }
 
